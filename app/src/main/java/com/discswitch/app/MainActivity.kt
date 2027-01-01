@@ -640,6 +640,7 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
     private fun executeSyncSend(targetAccountIds: List<String>, message: String) {
         isSyncSending = true
         updateSyncSendActionState()
+        binding.etSyncMessage.clearFocus()
         hideKeyboard()
 
         webViewPool.sendMessageToAccounts(targetAccountIds, message) { successCount, skippedCount ->

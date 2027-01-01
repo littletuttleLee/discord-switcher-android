@@ -1620,7 +1620,33 @@ object DiscordMobileOptimizer {
     """.trimIndent()
 
     /**
-     * Safely replaces the text inside Discord's Slate.js chat editor so React state stays in sync.
+     * Focuses Discord's Slate.js chat editor and selects all existing contents so Slate
+     * registers an active selection before text insertion.
+     */
+    fun buildFocusEditorScript(): String = """
+        (function() {
+            try {
+                const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
+                if (!editor) return 'NO_EDITOR';
+                window.__discSwitchLastEditorTap = Date.now();
+                editor.focus();
+                const sel = window.getSelection();
+                if (sel) {
+                    const range = document.createRange();
+                    range.selectNodeContents(editor);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                }
+                return 'FOCUSED';
+            } catch (e) {
+                return 'ERROR';
+            }
+        })();
+    """.trimIndent()
+
+    /**
+     * Inserts text into Discord's Slate.js chat editor via a synthetic ClipboardEvent('paste')
+     * so Slate updates its internal React state and clears the placeholder, with execCommand fallback.
      */
     fun buildInsertTextScript(text: String): String {
         val quoted = org.json.JSONObject.quote(text)
@@ -1633,27 +1659,30 @@ object DiscordMobileOptimizer {
                     window.__discSwitchLastEditorTap = Date.now();
                     editor.focus();
                     const sel = window.getSelection();
-                    if (sel) {
+                    if (sel && sel.rangeCount === 0) {
                         const range = document.createRange();
                         range.selectNodeContents(editor);
-                        sel.removeAllRanges();
                         sel.addRange(range);
                     }
-                    let inserted = false;
+                    let handled = false;
                     try {
-                        inserted = document.execCommand('insertText', false, msg);
-                    } catch (_) {
-                        inserted = false;
-                    }
-                    const currentClean = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
-                    if (!inserted || (msg.length > 0 && currentClean.length === 0)) {
-                        const ev = new InputEvent('beforeinput', {
-                            inputType: 'insertReplacementText',
-                            data: msg,
+                        const dt = new DataTransfer();
+                        dt.setData('text/plain', msg);
+                        const pasteEv = new ClipboardEvent('paste', {
+                            clipboardData: dt,
                             bubbles: true,
                             cancelable: true
                         });
-                        editor.dispatchEvent(ev);
+                        editor.dispatchEvent(pasteEv);
+                        handled = pasteEv.defaultPrevented;
+                    } catch (_) {
+                        handled = false;
+                    }
+                    const currentClean = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
+                    if (!handled && (msg.length > 0 && currentClean.length === 0)) {
+                        try {
+                            document.execCommand('insertText', false, msg);
+                        } catch (_) {}
                     }
                     return 'OK';
                 } catch (e) {

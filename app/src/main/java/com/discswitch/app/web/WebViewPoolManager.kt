@@ -199,6 +199,7 @@ class WebViewPoolManager(
         val queue = ArrayDeque(accountIds)
         var successCount = 0
         var skippedCount = 0
+        val focusScript = DiscordMobileOptimizer.buildFocusEditorScript()
         val insertScript = DiscordMobileOptimizer.buildInsertTextScript(message)
 
         fun processNext() {
@@ -224,29 +225,44 @@ class WebViewPoolManager(
             view.onResume()
             view.requestFocus()
 
-            view.evaluateJavascript(insertScript) { rawResult ->
-                val result = rawResult?.trim('"')
-                if (result == "OK") {
-                    mainHandler.postDelayed({
-                        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-                        successCount++
-                        mainHandler.postDelayed({
-                            if (!wasVisible) {
-                                view.visibility = View.INVISIBLE
-                                view.alpha = 1f
-                            }
-                            processNext()
-                        }, 160L)
-                    }, 70L)
-                } else {
+            view.evaluateJavascript(focusScript) { focusRaw ->
+                val focusResult = focusRaw?.trim('"')
+                if (focusResult != "FOCUSED") {
                     if (!wasVisible) {
                         view.visibility = View.INVISIBLE
                         view.alpha = 1f
                     }
                     skippedCount++
                     mainHandler.postDelayed({ processNext() }, 50L)
+                    return@evaluateJavascript
                 }
+
+                mainHandler.postDelayed({
+                    view.evaluateJavascript(insertScript) { rawResult ->
+                        val result = rawResult?.trim('"')
+                        if (result == "OK") {
+                            mainHandler.postDelayed({
+                                view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                                view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                                successCount++
+                                mainHandler.postDelayed({
+                                    if (!wasVisible) {
+                                        view.visibility = View.INVISIBLE
+                                        view.alpha = 1f
+                                    }
+                                    processNext()
+                                }, 180L)
+                            }, 80L)
+                        } else {
+                            if (!wasVisible) {
+                                view.visibility = View.INVISIBLE
+                                view.alpha = 1f
+                            }
+                            skippedCount++
+                            mainHandler.postDelayed({ processNext() }, 50L)
+                        }
+                    }
+                }, 80L)
             }
         }
 

@@ -40,8 +40,11 @@ class DiscordMobileOptimizerTest {
         assertTrue(statusScript.contains("channelLabel"))
         assertTrue(statusScript.contains("hasEditor"))
 
+        val focusScript = DiscordMobileOptimizer.buildFocusEditorScript()
+        assertTrue(focusScript.contains("FOCUSED"))
+
         val insertScript = DiscordMobileOptimizer.buildInsertTextScript("Hello \"Discord\"\nLine 2")
+        assertTrue(insertScript.contains("ClipboardEvent('paste'"))
         assertTrue(insertScript.contains("execCommand('insertText'"))
-        assertTrue(insertScript.contains("beforeinput"))
     }
 }
