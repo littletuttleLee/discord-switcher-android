@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DiscSwitch" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/discord_blurple</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorSurface">@color/discord_surface</item>
+        <item name="colorOnSurface">@color/discord_text_primary</item>
+        <item name="android:windowBackground">@color/discord_bg_darkest</item>
+        <item name="android:statusBarColor">@color/discord_bg_darkest</item>
+        <item name="android:navigationBarColor">@color/discord_bg_darkest</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

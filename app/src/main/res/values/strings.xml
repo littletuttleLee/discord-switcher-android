@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DiscSwitch</string>
+    <string name="drawer_title">Discord 帳號切換</string>
+    <string name="current_account_label">目前使用：%1$s（頂端下滑可隨時開啟）</string>
+    <string name="action_add_account">+ 新增</string>
+    <string name="action_reload">重整</string>
+    <string name="action_close_drawer">收合選單</string>
+    <string name="action_more_options">帳號選項</string>
+    <string name="active_account_badge">使用中</string>
+    <string name="toggle_mobile_opt">手機版介面最佳化</string>
+    <string name="toggle_pull_hint">顯示頂部微提示條</string>
+    <string name="toggle_preload_accounts">背景預載其他帳號（切換免等待）</string>
+    <string name="switch_hud_title">已切換至 %1$s</string>
+    <string name="launch_hud_title">目前帳號：%1$s</string>
+    <string name="switch_hud_ready">已預載完成・即時切換</string>
+    <string name="switch_hud_loading">正在載入 Discord 框架…</string>
+    <string name="add_account_title">新增 Discord 帳號空間</string>
+    <string name="rename_account_title">重新命名帳號</string>
+    <string name="account_name_hint">例如：工作帳號、遊戲小號</string>
+    <string name="action_add">建立並切換</string>
+    <string name="action_save">儲存</string>
+    <string name="action_rename">重新命名</string>
+    <string name="action_delete">刪除帳號與資料</string>
+    <string name="delete_account_title">確定要刪除此帳號空間？</string>
+    <string name="delete_account_message">刪除「%1$s」將會清除此空間內的 Discord 登入狀態與快取資料，但不會影響其他帳號。</string>
+    <string name="cannot_delete_last_account">至少需要保留一個帳號空間</string>
+    <string name="multi_profile_unsupported_title">需要更新 Android System WebView</string>
+    <string name="multi_profile_unsupported_message">您的裝置目前 WebView 版本較舊，尚未支援多帳號隔離功能。請至 Google Play 更新「Android System WebView」後重新開啟 App。</string>
+</resources>
