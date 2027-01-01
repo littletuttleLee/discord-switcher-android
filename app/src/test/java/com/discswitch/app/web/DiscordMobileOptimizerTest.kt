@@ -33,4 +33,19 @@ class DiscordMobileOptimizerTest {
         assertTrue(disabledScript.contains("style.remove()"))
         assertTrue(disabledScript.contains("classList.remove"))
     }
+
+    @Test
+    fun channelStatusAndEditorScriptsAreValid() {
+        val statusScript = DiscordMobileOptimizer.buildChannelStatusScript()
+        assertTrue(statusScript.contains("channelLabel"))
+        assertTrue(statusScript.contains("hasEditor"))
+
+        val focusScript = DiscordMobileOptimizer.buildFocusEditorScript()
+        assertTrue(focusScript.contains("FOCUSED"))
+        assertTrue(focusScript.contains("getBoundingClientRect"))
+
+        val stateScript = DiscordMobileOptimizer.buildEditorTextStateScript()
+        assertTrue(stateScript.contains("hasPlaceholder"))
+        assertTrue(stateScript.contains("hasText"))
+    }
 }

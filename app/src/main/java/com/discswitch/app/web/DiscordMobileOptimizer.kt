@@ -1575,4 +1575,100 @@ object DiscordMobileOptimizer {
             })();
         """.trimIndent()
     }
+
+    /**
+     * Queries the current Discord WebView for channel title, URL, and editor readiness.
+     */
+    fun buildChannelStatusScript(): String = """
+        (function() {
+            try {
+                const url = window.location.href || '';
+                const path = window.location.pathname || '';
+                const isLogin = path.startsWith('/login') || path.startsWith('/register');
+                const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
+                const hasEditor = !!editor;
+                const isDomReady = document.readyState !== 'loading';
+                let title = (document.title || '')
+                    .replace(/^\(\d+\+?\)\s*/, '')
+                    .replace(/\s*[-–|]\s*Discord\s*$/i, '')
+                    .trim();
+                if (!title || title.toLowerCase() === 'discord') {
+                    const h1 = document.querySelector('[class*="chat_"] h1[class*="title_"], main h1[class*="title_"]');
+                    if (h1 && h1.textContent) {
+                        title = h1.textContent.trim();
+                    } else {
+                        title = '';
+                    }
+                }
+                return JSON.stringify({
+                    ready: isDomReady && hasEditor,
+                    hasEditor: hasEditor,
+                    isLogin: isLogin,
+                    channelLabel: title,
+                    url: url
+                });
+            } catch (e) {
+                return JSON.stringify({
+                    ready: false,
+                    hasEditor: false,
+                    isLogin: false,
+                    channelLabel: '',
+                    url: ''
+                });
+            }
+        })();
+    """.trimIndent()
+
+    /**
+     * Focuses Discord's Slate.js chat editor and returns its CSS bounding center plus whether it
+     * currently contains non-empty text so native touch/paste events can target it accurately.
+     */
+    fun buildFocusEditorScript(): String = """
+        (function() {
+            try {
+                const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
+                if (!editor) return JSON.stringify({ status: 'NO_EDITOR' });
+                if (typeof editor.scrollIntoView === 'function') {
+                    editor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
+                window.__discSwitchLastEditorTap = Date.now();
+                editor.focus();
+                const rect = editor.getBoundingClientRect();
+                const cx = rect.left + Math.min(Math.max(rect.width * 0.35, 16), Math.max(rect.width - 16, 16));
+                const cy = rect.top + (rect.height / 2);
+                const cleanText = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').trim();
+                return JSON.stringify({
+                    status: 'FOCUSED',
+                    x: cx,
+                    y: cy,
+                    hasText: cleanText.length > 0
+                });
+            } catch (e) {
+                return JSON.stringify({ status: 'ERROR' });
+            }
+        })();
+    """.trimIndent()
+
+    /**
+     * Checks whether Discord's Slate.js chat editor currently has accepted text and whether its
+     * placeholder is still shown (indicating Slate's internal state is still empty).
+     */
+    fun buildEditorTextStateScript(): String = """
+        (function() {
+            try {
+                const area = document.querySelector('[class*="channelTextArea_"]');
+                const editor = area ? area.querySelector('[role="textbox"][contenteditable="true"]') : null;
+                if (!editor) return JSON.stringify({ hasText: false, hasPlaceholder: true });
+                const cleanText = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').trim();
+                const ph = area.querySelector('[class*="placeholder_"]');
+                const hasPlaceholder = !!ph && (ph.offsetParent !== null);
+                return JSON.stringify({
+                    hasText: cleanText.length > 0,
+                    hasPlaceholder: hasPlaceholder
+                });
+            } catch (e) {
+                return JSON.stringify({ hasText: false, hasPlaceholder: true });
+            }
+        })();
+    """.trimIndent()
 }

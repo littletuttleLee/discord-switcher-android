@@ -9,7 +9,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -27,6 +30,10 @@ import com.discswitch.app.data.AccountRepository
 import com.discswitch.app.data.DiscordAccount
 import com.discswitch.app.databinding.ActivityMainBinding
 import com.discswitch.app.ui.AccountAdapter
+import com.discswitch.app.ui.SyncAccountAdapter
+import com.discswitch.app.ui.SyncAccountRow
+import com.discswitch.app.web.AccountChannelStatus
+import com.discswitch.app.web.ChannelReadiness
 import com.discswitch.app.web.DiscordWebViewFactory
 import com.discswitch.app.web.WebViewHostCallbacks
 import com.discswitch.app.web.WebViewPoolManager
@@ -38,10 +45,25 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
     private lateinit var repository: AccountRepository
     private lateinit var webViewPool: WebViewPoolManager
     private lateinit var accountAdapter: AccountAdapter
+    private lateinit var syncAccountAdapter: SyncAccountAdapter
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var hideHudRunnable: Runnable? = null
     private var prewarmScheduled = false
+
+    private var isSyncSessionActive = false
+    private var syncOriginAccountId: String? = null
+    private val syncSelectedAccountIds = linkedSetOf<String>()
+    private var latestSyncStatuses: Map<String, AccountChannelStatus> = emptyMap()
+    private var isSyncSending = false
+
+    private val syncPollRunnable = object : Runnable {
+        override fun run() {
+            if (binding.syncSendPanel.visibility != View.VISIBLE) return
+            pollSyncAccountStatuses()
+            mainHandler.postDelayed(this, 800L)
+        }
+    }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
@@ -81,6 +103,7 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
 
         applySystemBarInsets()
         setupDrawerUi()
+        setupSyncSendUi()
         setupBackNavigation()
         checkMultiProfileSupport()
 
@@ -116,6 +139,11 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
         binding.rvAccounts.apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = accountAdapter
+        }
+
+        binding.btnOpenSyncSend.setOnClickListener {
+            binding.pullLayout.closeDrawer()
+            openSyncSendPanel()
         }
 
         binding.btnAddAccount.setOnClickListener {
@@ -165,6 +193,12 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
             override fun handleOnBackPressed() {
                 if (binding.pullLayout.isDrawerOpen) {
                     binding.pullLayout.closeDrawer()
+                    return
+                }
+                if (binding.syncSendPanel.visibility == View.VISIBLE) {
+                    if (!isSyncSending) {
+                        closeSyncSendPanelAndReturnToOrigin()
+                    }
                     return
                 }
                 val activeWebView = webViewPool.getActiveWebView()
@@ -425,13 +459,223 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
         }
     }
 
+    // --- Multi-Account Sync Send ---
+
+    private fun setupSyncSendUi() {
+        syncAccountAdapter = SyncAccountAdapter(
+            onSwitchChannelClick = { account ->
+                if (isSyncSending) return@SyncAccountAdapter
+                mainHandler.removeCallbacks(syncPollRunnable)
+                hideKeyboard()
+                binding.syncSendPanel.visibility = View.GONE
+                val isSwitchingDifferent = account.id != webViewPool.activeAccountId
+                switchToAccount(account, showHud = isSwitchingDifferent)
+            },
+            onToggleSelected = { account, isSelected ->
+                if (isSelected) {
+                    syncSelectedAccountIds.add(account.id)
+                } else {
+                    syncSelectedAccountIds.remove(account.id)
+                }
+                updateSyncSendActionState()
+            }
+        )
+
+        binding.rvSyncAccounts.apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = syncAccountAdapter
+        }
+
+        binding.btnCloseSyncSend.setOnClickListener {
+            if (!isSyncSending) {
+                closeSyncSendPanelAndReturnToOrigin()
+            }
+        }
+
+        binding.btnSyncSendAll.setOnClickListener {
+            onSyncSendClicked()
+        }
+
+        binding.etSyncMessage.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                updateSyncSendActionState()
+            }
+        })
+    }
+
+    private fun openSyncSendPanel() {
+        val accounts = repository.getAccounts()
+        if (!isSyncSessionActive) {
+            isSyncSessionActive = true
+            syncOriginAccountId = webViewPool.activeAccountId ?: repository.getActiveAccount().id
+            syncSelectedAccountIds.clear()
+            accounts.forEach { syncSelectedAccountIds.add(it.id) }
+        } else {
+            // Keep existing selections, and auto-select any newly added accounts
+            val validIds = accounts.map { it.id }.toSet()
+            syncSelectedAccountIds.retainAll(validIds)
+        }
+
+        binding.btnOpenSyncSend.setText(R.string.action_return_sync_send)
+        binding.syncSendPanel.visibility = View.VISIBLE
+        binding.syncSendPanel.bringToFront()
+
+        webViewPool.ensureAllAccountsCreated(accounts)
+        refreshSyncSendUi()
+
+        mainHandler.removeCallbacks(syncPollRunnable)
+        mainHandler.post(syncPollRunnable)
+    }
+
+    private fun closeSyncSendPanelAndReturnToOrigin() {
+        mainHandler.removeCallbacks(syncPollRunnable)
+        hideKeyboard()
+        binding.syncSendPanel.visibility = View.GONE
+        isSyncSessionActive = false
+        binding.btnOpenSyncSend.setText(R.string.action_open_sync_send)
+
+        val originId = syncOriginAccountId
+        syncOriginAccountId = null
+        if (originId != null && originId != webViewPool.activeAccountId) {
+            val originAccount = repository.getAccounts().firstOrNull { it.id == originId }
+            if (originAccount != null) {
+                switchToAccount(originAccount, showHud = true)
+            }
+        }
+    }
+
+    private fun pollSyncAccountStatuses() {
+        val accounts = repository.getAccounts()
+        webViewPool.queryAllAccountStatuses(accounts) { statuses ->
+            if (binding.syncSendPanel.visibility != View.VISIBLE) return@queryAllAccountStatuses
+            latestSyncStatuses = statuses
+            refreshSyncSendUi()
+        }
+    }
+
+    private fun refreshSyncSendUi() {
+        val accounts = repository.getAccounts()
+        val rows = accounts.map { account ->
+            SyncAccountRow(
+                account = account,
+                status = latestSyncStatuses[account.id]
+                    ?: AccountChannelStatus(account.id, ChannelReadiness.NOT_CREATED),
+                isSelected = syncSelectedAccountIds.contains(account.id)
+            )
+        }
+        syncAccountAdapter.submitList(rows)
+        updateSyncSendActionState(rows)
+    }
+
+    private fun updateSyncSendActionState(cachedRows: List<SyncAccountRow>? = null) {
+        val accounts = repository.getAccounts()
+        val rows = cachedRows ?: accounts.map { account ->
+            SyncAccountRow(
+                account = account,
+                status = latestSyncStatuses[account.id]
+                    ?: AccountChannelStatus(account.id, ChannelReadiness.NOT_CREATED),
+                isSelected = syncSelectedAccountIds.contains(account.id)
+            )
+        }
+        val selectedCount = rows.count { it.isSelected }
+        val readySelectedCount = rows.count {
+            it.isSelected && it.status.readiness == ChannelReadiness.READY
+        }
+        val hasText = !binding.etSyncMessage.text.isNullOrBlank()
+
+        binding.tvSyncSendSummary.text = getString(
+            R.string.sync_send_summary,
+            readySelectedCount,
+            selectedCount
+        )
+        binding.btnSyncSendAll.isEnabled = !isSyncSending && hasText && readySelectedCount > 0
+        binding.btnSyncSendAll.text = if (isSyncSending) {
+            getString(R.string.sync_send_sending)
+        } else {
+            getString(R.string.sync_send_button, readySelectedCount)
+        }
+    }
+
+    private fun onSyncSendClicked() {
+        if (isSyncSending) return
+        val message = binding.etSyncMessage.text?.toString()?.trimEnd().orEmpty()
+        if (message.isBlank()) return
+
+        val accounts = repository.getAccounts()
+        val selectedAccounts = accounts.filter { syncSelectedAccountIds.contains(it.id) }
+        val readyAccountIds = selectedAccounts
+            .filter { latestSyncStatuses[it.id]?.readiness == ChannelReadiness.READY }
+            .map { it.id }
+
+        if (readyAccountIds.isEmpty()) {
+            Toast.makeText(this, R.string.sync_send_result_none, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val unreadySelectedCount = selectedAccounts.size - readyAccountIds.size
+        if (unreadySelectedCount > 0) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.sync_unready_confirm_title)
+                .setMessage(
+                    getString(
+                        R.string.sync_unready_confirm_message,
+                        unreadySelectedCount,
+                        readyAccountIds.size
+                    )
+                )
+                .setPositiveButton(
+                    getString(R.string.sync_unready_confirm_positive, readyAccountIds.size)
+                ) { _, _ ->
+                    executeSyncSend(readyAccountIds, message)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            executeSyncSend(readyAccountIds, message)
+        }
+    }
+
+    private fun executeSyncSend(targetAccountIds: List<String>, message: String) {
+        isSyncSending = true
+        updateSyncSendActionState()
+        binding.etSyncMessage.clearFocus()
+        hideKeyboard()
+
+        webViewPool.sendMessageToAccounts(targetAccountIds, message) { successCount, skippedCount ->
+            isSyncSending = false
+            binding.etSyncMessage.text?.clear()
+            closeSyncSendPanelAndReturnToOrigin()
+            hideKeyboard()
+
+            val toastText = when {
+                successCount == 0 -> getString(R.string.sync_send_result_none)
+                skippedCount == 0 -> getString(R.string.sync_send_result_success, successCount)
+                else -> getString(R.string.sync_send_result_partial, successCount, skippedCount)
+            }
+            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        val target = currentFocus ?: binding.etSyncMessage
+        imm.hideSoftInputFromWindow(target.windowToken, 0)
+    }
+
     override fun onResume() {
         super.onResume()
         webViewPool.onResume()
+        if (binding.syncSendPanel.visibility == View.VISIBLE) {
+            mainHandler.removeCallbacks(syncPollRunnable)
+            mainHandler.post(syncPollRunnable)
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        mainHandler.removeCallbacks(syncPollRunnable)
         webViewPool.onPause()
     }
 
