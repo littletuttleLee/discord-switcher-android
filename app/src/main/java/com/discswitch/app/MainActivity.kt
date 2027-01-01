@@ -647,6 +647,7 @@ class MainActivity : AppCompatActivity(), WebViewHostCallbacks {
             isSyncSending = false
             binding.etSyncMessage.text?.clear()
             closeSyncSendPanelAndReturnToOrigin()
+            hideKeyboard()
 
             val toastText = when {
                 successCount == 0 -> getString(R.string.sync_send_result_none)

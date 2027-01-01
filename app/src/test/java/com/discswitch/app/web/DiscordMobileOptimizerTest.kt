@@ -35,16 +35,17 @@ class DiscordMobileOptimizerTest {
     }
 
     @Test
-    fun channelStatusAndInsertTextScriptsAreValid() {
+    fun channelStatusAndEditorScriptsAreValid() {
         val statusScript = DiscordMobileOptimizer.buildChannelStatusScript()
         assertTrue(statusScript.contains("channelLabel"))
         assertTrue(statusScript.contains("hasEditor"))
 
         val focusScript = DiscordMobileOptimizer.buildFocusEditorScript()
         assertTrue(focusScript.contains("FOCUSED"))
+        assertTrue(focusScript.contains("getBoundingClientRect"))
 
-        val insertScript = DiscordMobileOptimizer.buildInsertTextScript("Hello \"Discord\"\nLine 2")
-        assertTrue(insertScript.contains("ClipboardEvent('paste'"))
-        assertTrue(insertScript.contains("execCommand('insertText'"))
+        val stateScript = DiscordMobileOptimizer.buildEditorTextStateScript()
+        assertTrue(stateScript.contains("hasPlaceholder"))
+        assertTrue(stateScript.contains("hasText"))
     }
 }

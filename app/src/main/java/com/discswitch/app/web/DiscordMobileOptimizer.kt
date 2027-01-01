@@ -1620,75 +1620,55 @@ object DiscordMobileOptimizer {
     """.trimIndent()
 
     /**
-     * Focuses Discord's Slate.js chat editor and selects all existing contents so Slate
-     * registers an active selection before text insertion.
+     * Focuses Discord's Slate.js chat editor and returns its CSS bounding center plus whether it
+     * currently contains non-empty text so native touch/paste events can target it accurately.
      */
     fun buildFocusEditorScript(): String = """
         (function() {
             try {
                 const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
-                if (!editor) return 'NO_EDITOR';
+                if (!editor) return JSON.stringify({ status: 'NO_EDITOR' });
+                if (typeof editor.scrollIntoView === 'function') {
+                    editor.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
                 window.__discSwitchLastEditorTap = Date.now();
                 editor.focus();
-                const sel = window.getSelection();
-                if (sel) {
-                    const range = document.createRange();
-                    range.selectNodeContents(editor);
-                    sel.removeAllRanges();
-                    sel.addRange(range);
-                }
-                return 'FOCUSED';
+                const rect = editor.getBoundingClientRect();
+                const cx = rect.left + Math.min(Math.max(rect.width * 0.35, 16), Math.max(rect.width - 16, 16));
+                const cy = rect.top + (rect.height / 2);
+                const cleanText = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').trim();
+                return JSON.stringify({
+                    status: 'FOCUSED',
+                    x: cx,
+                    y: cy,
+                    hasText: cleanText.length > 0
+                });
             } catch (e) {
-                return 'ERROR';
+                return JSON.stringify({ status: 'ERROR' });
             }
         })();
     """.trimIndent()
 
     /**
-     * Inserts text into Discord's Slate.js chat editor via a synthetic ClipboardEvent('paste')
-     * so Slate updates its internal React state and clears the placeholder, with execCommand fallback.
+     * Checks whether Discord's Slate.js chat editor currently has accepted text and whether its
+     * placeholder is still shown (indicating Slate's internal state is still empty).
      */
-    fun buildInsertTextScript(text: String): String {
-        val quoted = org.json.JSONObject.quote(text)
-        return """
-            (function() {
-                try {
-                    const msg = $quoted;
-                    const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
-                    if (!editor) return 'NO_EDITOR';
-                    window.__discSwitchLastEditorTap = Date.now();
-                    editor.focus();
-                    const sel = window.getSelection();
-                    if (sel && sel.rangeCount === 0) {
-                        const range = document.createRange();
-                        range.selectNodeContents(editor);
-                        sel.addRange(range);
-                    }
-                    let handled = false;
-                    try {
-                        const dt = new DataTransfer();
-                        dt.setData('text/plain', msg);
-                        const pasteEv = new ClipboardEvent('paste', {
-                            clipboardData: dt,
-                            bubbles: true,
-                            cancelable: true
-                        });
-                        editor.dispatchEvent(pasteEv);
-                        handled = pasteEv.defaultPrevented;
-                    } catch (_) {
-                        handled = false;
-                    }
-                    const currentClean = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
-                    if (!handled && (msg.length > 0 && currentClean.length === 0)) {
-                        try {
-                            document.execCommand('insertText', false, msg);
-                        } catch (_) {}
-                    }
-                    return 'OK';
-                } catch (e) {
-                    return 'ERROR';
-                }
-            })();
-        """.trimIndent()
-    }
+    fun buildEditorTextStateScript(): String = """
+        (function() {
+            try {
+                const area = document.querySelector('[class*="channelTextArea_"]');
+                const editor = area ? area.querySelector('[role="textbox"][contenteditable="true"]') : null;
+                if (!editor) return JSON.stringify({ hasText: false, hasPlaceholder: true });
+                const cleanText = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '').trim();
+                const ph = area.querySelector('[class*="placeholder_"]');
+                const hasPlaceholder = !!ph && (ph.offsetParent !== null);
+                return JSON.stringify({
+                    hasText: cleanText.length > 0,
+                    hasPlaceholder: hasPlaceholder
+                });
+            } catch (e) {
+                return JSON.stringify({ hasText: false, hasPlaceholder: true });
+            }
+        })();
+    """.trimIndent()
 }
