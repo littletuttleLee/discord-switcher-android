@@ -33,4 +33,15 @@ class DiscordMobileOptimizerTest {
         assertTrue(disabledScript.contains("style.remove()"))
         assertTrue(disabledScript.contains("classList.remove"))
     }
+
+    @Test
+    fun channelStatusAndInsertTextScriptsAreValid() {
+        val statusScript = DiscordMobileOptimizer.buildChannelStatusScript()
+        assertTrue(statusScript.contains("channelLabel"))
+        assertTrue(statusScript.contains("hasEditor"))
+
+        val insertScript = DiscordMobileOptimizer.buildInsertTextScript("Hello \"Discord\"\nLine 2")
+        assertTrue(insertScript.contains("execCommand('insertText'"))
+        assertTrue(insertScript.contains("beforeinput"))
+    }
 }

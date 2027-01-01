@@ -27,4 +27,28 @@
     <string name="cannot_delete_last_account">至少需要保留一個帳號空間</string>
     <string name="multi_profile_unsupported_title">需要更新 Android System WebView</string>
     <string name="multi_profile_unsupported_message">您的裝置目前 WebView 版本較舊，尚未支援多帳號隔離功能。請至 Google Play 更新「Android System WebView」後重新開啟 App。</string>
+
+    <string name="action_open_sync_send">多帳號同步發訊</string>
+    <string name="action_return_sync_send">回到同步發訊（草稿保留中）</string>
+    <string name="sync_send_title">多帳號同步發訊</string>
+    <string name="sync_send_close">關閉</string>
+    <string name="sync_send_input_hint">輸入要同步傳送給各帳號的訊息…</string>
+    <string name="sync_send_button">一鍵傳送 (%1$d)</string>
+    <string name="sync_send_sending">傳送中…</string>
+    <string name="sync_send_summary">已就緒 %1$d 個 / 已勾選 %2$d 個帳號</string>
+    <string name="sync_send_list_hint">點擊帳號可切換至該帳號更換聊天室（頂端下拉選單可返回）</string>
+    <string name="sync_status_ready">已就緒</string>
+    <string name="sync_status_loading">載入中…</string>
+    <string name="sync_status_not_created">準備載入</string>
+    <string name="sync_status_no_channel">未在聊天室</string>
+    <string name="sync_channel_current">目前頻道：%1$s（點擊更換）</string>
+    <string name="sync_channel_ready_unknown">已進入聊天室（點擊更換）</string>
+    <string name="sync_channel_tap_to_pick">未登入或未進入聊天室（點擊前往設定）</string>
+    <string name="sync_channel_waiting_load">正在等待載入…（點擊可查看）</string>
+    <string name="sync_unready_confirm_title">尚有未就緒的帳號</string>
+    <string name="sync_unready_confirm_message">您勾選的帳號中，尚有 %1$d 個未載入完成或未進入聊天室。\n\n確定要先傳送給目前已就緒的 %2$d 個帳號嗎？</string>
+    <string name="sync_unready_confirm_positive">僅傳送已就緒 (%1$d)</string>
+    <string name="sync_send_result_success">已同步傳送至 %1$d 個帳號</string>
+    <string name="sync_send_result_partial">已傳送 %1$d 個帳號，略過 %2$d 個</string>
+    <string name="sync_send_result_none">沒有可傳送的已就緒帳號</string>
 </resources>

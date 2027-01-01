@@ -3,11 +3,28 @@ package com.discswitch.app.web
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.webkit.ProfileStore
 import com.discswitch.app.data.DiscordAccount
+import org.json.JSONObject
+import org.json.JSONTokener
+
+enum class ChannelReadiness {
+    NOT_CREATED,
+    LOADING,
+    NO_CHANNEL_OR_LOGIN,
+    READY
+}
+
+data class AccountChannelStatus(
+    val accountId: String,
+    val readiness: ChannelReadiness,
+    val channelLabel: String = "",
+    val url: String = ""
+)
 
 /**
  * Maintains warm WebView instances per account with staggered background preloading
@@ -31,6 +48,7 @@ class WebViewPoolManager(
 
         webViews.forEach { (id, view) ->
             if (id == account.id) {
+                view.alpha = 1f
                 view.visibility = View.VISIBLE
                 view.bringToFront()
                 view.onResume()
@@ -74,6 +92,165 @@ class WebViewPoolManager(
             pendingPrewarmRunnables.add(task)
             mainHandler.postDelayed(task, delayMs)
         }
+    }
+
+    /**
+     * Ensures all accounts have an active WebView created so they can report channel status
+     * and participate in multi-account sync send.
+     */
+    fun ensureAllAccountsCreated(accounts: List<DiscordAccount>) {
+        val missing = accounts.filter { !webViews.containsKey(it.id) }
+        missing.forEachIndexed { index, account ->
+            val delayMs = index * 350L
+            val task = Runnable {
+                if (!webViews.containsKey(account.id)) {
+                    getOrCreateWebView(account)
+                    activeAccountId?.let { webViews[it]?.bringToFront() }
+                }
+            }
+            pendingPrewarmRunnables.add(task)
+            mainHandler.postDelayed(task, delayMs)
+        }
+    }
+
+    fun queryAllAccountStatuses(
+        accounts: List<DiscordAccount>,
+        onComplete: (Map<String, AccountChannelStatus>) -> Unit
+    ) {
+        if (accounts.isEmpty()) {
+            onComplete(emptyMap())
+            return
+        }
+        val results = linkedMapOf<String, AccountChannelStatus>()
+        var remaining = accounts.size
+
+        fun finishOne(status: AccountChannelStatus) {
+            results[status.accountId] = status
+            remaining--
+            if (remaining <= 0) {
+                onComplete(results)
+            }
+        }
+
+        val script = DiscordMobileOptimizer.buildChannelStatusScript()
+        accounts.forEach { account ->
+            val view = webViews[account.id]
+            if (view == null) {
+                finishOne(AccountChannelStatus(account.id, ChannelReadiness.NOT_CREATED))
+                return@forEach
+            }
+            view.evaluateJavascript(script) { raw ->
+                val status = parseChannelStatus(account.id, raw)
+                finishOne(status)
+            }
+        }
+    }
+
+    private fun parseChannelStatus(accountId: String, raw: String?): AccountChannelStatus {
+        val isPageLoaded = loadedAccountIds.contains(accountId)
+        if (raw.isNullOrBlank() || raw == "null") {
+            return AccountChannelStatus(
+                accountId = accountId,
+                readiness = if (isPageLoaded) ChannelReadiness.NO_CHANNEL_OR_LOGIN else ChannelReadiness.LOADING
+            )
+        }
+        return try {
+            val unwrapped = JSONTokener(raw).nextValue()
+            val json = when (unwrapped) {
+                is String -> JSONObject(unwrapped)
+                is JSONObject -> unwrapped
+                else -> JSONObject(raw)
+            }
+            val ready = json.optBoolean("ready", false)
+            val hasEditor = json.optBoolean("hasEditor", false)
+            val isLogin = json.optBoolean("isLogin", false)
+            val label = json.optString("channelLabel", "")
+            val url = json.optString("url", "")
+
+            val readiness = when {
+                ready && hasEditor -> ChannelReadiness.READY
+                isLogin -> ChannelReadiness.NO_CHANNEL_OR_LOGIN
+                isPageLoaded && !hasEditor -> ChannelReadiness.NO_CHANNEL_OR_LOGIN
+                else -> ChannelReadiness.LOADING
+            }
+            AccountChannelStatus(accountId, readiness, label, url)
+        } catch (_: Exception) {
+            AccountChannelStatus(
+                accountId = accountId,
+                readiness = if (isPageLoaded) ChannelReadiness.NO_CHANNEL_OR_LOGIN else ChannelReadiness.LOADING
+            )
+        }
+    }
+
+    /**
+     * Sequentially injects [message] into each target account's Discord editor and dispatches
+     * KEYCODE_ENTER so Slate.js submits the message reliably even for background WebViews.
+     */
+    fun sendMessageToAccounts(
+        accountIds: List<String>,
+        message: String,
+        onComplete: (successCount: Int, skippedCount: Int) -> Unit
+    ) {
+        if (accountIds.isEmpty()) {
+            onComplete(0, 0)
+            return
+        }
+
+        val queue = ArrayDeque(accountIds)
+        var successCount = 0
+        var skippedCount = 0
+        val insertScript = DiscordMobileOptimizer.buildInsertTextScript(message)
+
+        fun processNext() {
+            val accountId = queue.removeFirstOrNull()
+            if (accountId == null) {
+                activeAccountId?.let { webViews[it]?.bringToFront() }
+                onComplete(successCount, skippedCount)
+                return
+            }
+
+            val view = webViews[accountId]
+            if (view == null) {
+                skippedCount++
+                mainHandler.post { processNext() }
+                return
+            }
+
+            val wasVisible = view.visibility == View.VISIBLE
+            if (!wasVisible) {
+                view.alpha = 0f
+                view.visibility = View.VISIBLE
+            }
+            view.onResume()
+            view.requestFocus()
+
+            view.evaluateJavascript(insertScript) { rawResult ->
+                val result = rawResult?.trim('"')
+                if (result == "OK") {
+                    mainHandler.postDelayed({
+                        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                        successCount++
+                        mainHandler.postDelayed({
+                            if (!wasVisible) {
+                                view.visibility = View.INVISIBLE
+                                view.alpha = 1f
+                            }
+                            processNext()
+                        }, 160L)
+                    }, 70L)
+                } else {
+                    if (!wasVisible) {
+                        view.visibility = View.INVISIBLE
+                        view.alpha = 1f
+                    }
+                    skippedCount++
+                    mainHandler.postDelayed({ processNext() }, 50L)
+                }
+            }
+        }
+
+        processNext()
     }
 
     fun cancelPendingPrewarms() {

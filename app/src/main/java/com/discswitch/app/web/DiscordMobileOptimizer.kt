@@ -1575,4 +1575,91 @@ object DiscordMobileOptimizer {
             })();
         """.trimIndent()
     }
+
+    /**
+     * Queries the current Discord WebView for channel title, URL, and editor readiness.
+     */
+    fun buildChannelStatusScript(): String = """
+        (function() {
+            try {
+                const url = window.location.href || '';
+                const path = window.location.pathname || '';
+                const isLogin = path.startsWith('/login') || path.startsWith('/register');
+                const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
+                const hasEditor = !!editor;
+                const isDomReady = document.readyState !== 'loading';
+                let title = (document.title || '')
+                    .replace(/^\(\d+\+?\)\s*/, '')
+                    .replace(/\s*[-–|]\s*Discord\s*$/i, '')
+                    .trim();
+                if (!title || title.toLowerCase() === 'discord') {
+                    const h1 = document.querySelector('[class*="chat_"] h1[class*="title_"], main h1[class*="title_"]');
+                    if (h1 && h1.textContent) {
+                        title = h1.textContent.trim();
+                    } else {
+                        title = '';
+                    }
+                }
+                return JSON.stringify({
+                    ready: isDomReady && hasEditor,
+                    hasEditor: hasEditor,
+                    isLogin: isLogin,
+                    channelLabel: title,
+                    url: url
+                });
+            } catch (e) {
+                return JSON.stringify({
+                    ready: false,
+                    hasEditor: false,
+                    isLogin: false,
+                    channelLabel: '',
+                    url: ''
+                });
+            }
+        })();
+    """.trimIndent()
+
+    /**
+     * Safely replaces the text inside Discord's Slate.js chat editor so React state stays in sync.
+     */
+    fun buildInsertTextScript(text: String): String {
+        val quoted = org.json.JSONObject.quote(text)
+        return """
+            (function() {
+                try {
+                    const msg = $quoted;
+                    const editor = document.querySelector('[class*="channelTextArea_"] [role="textbox"][contenteditable="true"]');
+                    if (!editor) return 'NO_EDITOR';
+                    window.__discSwitchLastEditorTap = Date.now();
+                    editor.focus();
+                    const sel = window.getSelection();
+                    if (sel) {
+                        const range = document.createRange();
+                        range.selectNodeContents(editor);
+                        sel.removeAllRanges();
+                        sel.addRange(range);
+                    }
+                    let inserted = false;
+                    try {
+                        inserted = document.execCommand('insertText', false, msg);
+                    } catch (_) {
+                        inserted = false;
+                    }
+                    const currentClean = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
+                    if (!inserted || (msg.length > 0 && currentClean.length === 0)) {
+                        const ev = new InputEvent('beforeinput', {
+                            inputType: 'insertReplacementText',
+                            data: msg,
+                            bubbles: true,
+                            cancelable: true
+                        });
+                        editor.dispatchEvent(ev);
+                    }
+                    return 'OK';
+                } catch (e) {
+                    return 'ERROR';
+                }
+            })();
+        """.trimIndent()
+    }
 }
